@@ -24,9 +24,9 @@ jobs:
 
       - name: Generate project files
         run: |
-          mkdir -p src/main/java/com/creativecoaster
-          mkdir -p src/main/resources/META-INF
-          mkdir -p src/main/resources/data/creative_coaster/recipe
+          B=src/main/resources
+          J=src/main/java/com/creativecoaster
+          mkdir -p $J $B/META-INF $B/data/creative_coaster/recipe $B/data/creative_coaster/worldgen/world_preset $B/data/minecraft/tags/worldgen/world_preset $B/assets/creative_coaster/lang $B/assets/creative_coaster/blockstates $B/assets/creative_coaster/models/block $B/assets/creative_coaster/textures/block
 
           cat > settings.gradle <<'EOF'
           pluginManagement {
@@ -43,12 +43,14 @@ jobs:
           org.gradle.daemon=false
           minecraft_version=1.21.1
           neo_version=21.1.219
+          sable_version=2.0.4-37
+          sable_companion_version=1.6.0
           mod_id=creative_coaster
           mod_name=Creative Coaster
-          mod_version=1.0.0
+          mod_version=1.1.0
           EOF
 
-          cat > src/main/resources/META-INF/neoforge.mods.toml <<'EOF'
+          cat > $B/META-INF/neoforge.mods.toml <<'EOF'
           modLoader="javafml"
           loaderVersion="[4,)"
           license="MIT"
@@ -58,7 +60,7 @@ jobs:
           version="${mod_version}"
           displayName="${mod_name}"
           logoFile="icon.png"
-          description='''Makes the Create Creative Motor craftable from any single block. Creative Motor is already minable in Create.'''
+          description='''Creative Motor craftable from any single block, plus the Void Sea world type.'''
 
           [[dependencies.${mod_id}]]
           modId="neoforge"
@@ -80,16 +82,83 @@ jobs:
           versionRange="[6.0.0,)"
           ordering="AFTER"
           side="BOTH"
+
+          [[dependencies.${mod_id}]]
+          modId="sable"
+          type="required"
+          versionRange="[2.0.0,3.0.0)"
+          ordering="AFTER"
+          side="BOTH"
           EOF
 
-          cat > src/main/resources/data/creative_coaster/recipe/creative_motor_any_block.json <<'EOF'
+          cat > $B/data/creative_coaster/recipe/creative_motor_any_block.json <<'EOF'
           {
             "type": "creative_coaster:creative_motor_any_block",
             "category": "misc"
           }
           EOF
 
-          cat > src/main/java/com/creativecoaster/CreativeCoasterMod.java <<'EOF'
+          cat > $B/data/creative_coaster/worldgen/world_preset/void_sea.json <<'EOF'
+          {
+            "dimensions": {
+              "minecraft:overworld": {
+                "type": "minecraft:overworld",
+                "generator": {
+                  "type": "minecraft:flat",
+                  "settings": {
+                    "biome": "minecraft:plains",
+                    "features": false,
+                    "lakes": false,
+                    "layers": [
+                      { "block": "minecraft:bedrock", "height": 1 },
+                      { "block": "minecraft:stone", "height": 3 },
+                      { "block": "creative_coaster:void_sea", "height": 120 }
+                    ],
+                    "structure_overrides": []
+                  }
+                }
+              },
+              "minecraft:the_nether": {
+                "type": "minecraft:the_nether",
+                "generator": {
+                  "type": "minecraft:noise",
+                  "settings": "minecraft:nether",
+                  "biome_source": { "type": "minecraft:multi_noise", "preset": "minecraft:nether" }
+                }
+              },
+              "minecraft:the_end": {
+                "type": "minecraft:the_end",
+                "generator": {
+                  "type": "minecraft:noise",
+                  "settings": "minecraft:end",
+                  "biome_source": { "type": "minecraft:the_end" }
+                }
+              }
+            }
+          }
+          EOF
+
+          cat > $B/data/minecraft/tags/worldgen/world_preset/normal.json <<'EOF'
+          { "values": [ "creative_coaster:void_sea" ] }
+          EOF
+
+          cat > $B/assets/creative_coaster/lang/en_us.json <<'EOF'
+          {
+            "generator.creative_coaster.void_sea": "Void Sea",
+            "block.creative_coaster.void_sea": "Void Sea",
+            "fluid_type.creative_coaster.void_sea": "Void Sea"
+          }
+          EOF
+
+          cat > $B/assets/creative_coaster/blockstates/void_sea.json <<'EOF'
+          { "variants": { "": { "model": "creative_coaster:block/void_sea" } } }
+          EOF
+
+          cat > $B/assets/creative_coaster/models/block/void_sea.json <<'EOF'
+          { "textures": { "particle": "creative_coaster:block/void_sea_still" } }
+          EOF
+
+          cat > $J/CreativeCoasterMod.java <<'EOF'
           package com.creativecoaster;
 
           import net.minecraft.core.registries.Registries;
@@ -113,11 +182,14 @@ jobs:
 
               public CreativeCoasterMod(IEventBus modBus) {
                   SERIALIZERS.register(modBus);
+                  ModFluids.FLUID_TYPES.register(modBus);
+                  ModFluids.FLUIDS.register(modBus);
+                  ModFluids.BLOCKS.register(modBus);
               }
           }
           EOF
 
-          cat > src/main/java/com/creativecoaster/AnyBlockMotorRecipe.java <<'EOF'
+          cat > $J/AnyBlockMotorRecipe.java <<'EOF'
           package com.creativecoaster;
 
           import net.minecraft.core.HolderLookup;
@@ -152,7 +224,6 @@ jobs:
                   }
                   if (count != 1) return false;
                   if (!(found.getItem() instanceof BlockItem)) return false;
-                  // don't let a Creative Motor duplicate itself
                   return !BuiltInRegistries.ITEM.getKey(found.getItem()).equals(MOTOR);
               }
 
@@ -173,40 +244,257 @@ jobs:
           }
           EOF
 
-      - name: Generate custom icon
+          cat > $J/ModFluids.java <<'EOF'
+          package com.creativecoaster;
+
+          import net.minecraft.core.registries.Registries;
+          import net.minecraft.world.level.block.Blocks;
+          import net.minecraft.world.level.block.LiquidBlock;
+          import net.minecraft.world.level.block.state.BlockBehaviour;
+          import net.minecraft.world.level.material.Fluid;
+          import net.neoforged.neoforge.fluids.BaseFlowingFluid;
+          import net.neoforged.neoforge.fluids.FluidType;
+          import net.neoforged.neoforge.registries.DeferredBlock;
+          import net.neoforged.neoforge.registries.DeferredHolder;
+          import net.neoforged.neoforge.registries.DeferredRegister;
+          import net.neoforged.neoforge.registries.NeoForgeRegistries;
+
+          /** The Void Sea: a water-like fluid that cannot be swum in, so players sink. */
+          public class ModFluids {
+              public static final DeferredRegister<FluidType> FLUID_TYPES =
+                  DeferredRegister.create(NeoForgeRegistries.Keys.FLUID_TYPES, CreativeCoasterMod.MOD_ID);
+              public static final DeferredRegister<Fluid> FLUIDS =
+                  DeferredRegister.create(Registries.FLUID, CreativeCoasterMod.MOD_ID);
+              public static final DeferredRegister.Blocks BLOCKS =
+                  DeferredRegister.createBlocks(CreativeCoasterMod.MOD_ID);
+
+              public static final DeferredHolder<FluidType, FluidType> VOID_SEA_TYPE =
+                  FLUID_TYPES.register("void_sea", () -> new FluidType(FluidType.Properties.create()
+                      .density(1000)
+                      .viscosity(1000)
+                      .motionScale(0.04D)
+                      .canSwim(false)
+                      .canDrown(false)
+                      .canPushEntity(false)
+                      .supportsBoating(true)));
+
+              public static final DeferredHolder<Fluid, BaseFlowingFluid.Source> SOURCE =
+                  FLUIDS.register("void_sea", () -> new BaseFlowingFluid.Source(ModFluids.props()));
+              public static final DeferredHolder<Fluid, BaseFlowingFluid.Flowing> FLOWING =
+                  FLUIDS.register("void_sea_flowing", () -> new BaseFlowingFluid.Flowing(ModFluids.props()));
+
+              public static final DeferredBlock<LiquidBlock> BLOCK =
+                  BLOCKS.register("void_sea", () -> new LiquidBlock(ModFluids.SOURCE.get(),
+                      BlockBehaviour.Properties.ofFullCopy(Blocks.WATER)));
+
+              static BaseFlowingFluid.Properties props() {
+                  return new BaseFlowingFluid.Properties(VOID_SEA_TYPE, SOURCE, FLOWING)
+                      .block(BLOCK)
+                      .slopeFindDistance(0)
+                      .levelDecreasePerBlock(1);
+              }
+          }
+          EOF
+
+          cat > $J/ClientSetup.java <<'EOF'
+          package com.creativecoaster;
+
+          import net.minecraft.resources.ResourceLocation;
+          import net.neoforged.api.distmarker.Dist;
+          import net.neoforged.bus.api.SubscribeEvent;
+          import net.neoforged.fml.common.EventBusSubscriber;
+          import net.neoforged.neoforge.client.extensions.common.IClientFluidTypeExtensions;
+          import net.neoforged.neoforge.client.extensions.common.RegisterClientExtensionsEvent;
+
+          @EventBusSubscriber(modid = CreativeCoasterMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+          public class ClientSetup {
+              private static final ResourceLocation TEX =
+                  ResourceLocation.fromNamespaceAndPath(CreativeCoasterMod.MOD_ID, "block/void_sea_still");
+
+              @SubscribeEvent
+              public static void registerFluidExtensions(RegisterClientExtensionsEvent event) {
+                  event.registerFluidType(new IClientFluidTypeExtensions() {
+                      @Override
+                      public ResourceLocation getStillTexture() { return TEX; }
+
+                      @Override
+                      public ResourceLocation getFlowingTexture() { return TEX; }
+
+                      @Override
+                      public int getTintColor() { return 0xFFFFFFFF; }
+                  }, ModFluids.VOID_SEA_TYPE.get());
+              }
+          }
+          EOF
+
+          cat > $J/VoidSeaEvents.java <<'EOF'
+          package com.creativecoaster;
+
+          import dev.ryanhcode.sable.Sable;
+          import dev.ryanhcode.sable.sublevel.SubLevel;
+          import java.util.HashMap;
+          import java.util.Map;
+          import java.util.UUID;
+          import net.minecraft.core.BlockPos;
+          import net.minecraft.server.level.ServerLevel;
+          import net.minecraft.server.level.ServerPlayer;
+          import net.minecraft.world.level.block.Blocks;
+          import net.minecraft.world.level.levelgen.FlatLevelSource;
+          import net.minecraft.world.phys.Vec3;
+          import net.neoforged.bus.api.SubscribeEvent;
+          import net.neoforged.fml.common.EventBusSubscriber;
+          import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+          import net.neoforged.neoforge.event.server.ServerStartedEvent;
+          import net.neoforged.neoforge.event.tick.PlayerTickEvent;
+          import org.joml.Vector3d;
+
+          /**
+           * Void Sea rules:
+           *  - remembers the last Sable physics entity each player stood on
+           *  - when a player sinks into the Void Sea they are moved back onto it instead of drowning/dying
+           *  - builds a small spawn platform at world spawn so players do not start in the sea
+           */
+          @EventBusSubscriber(modid = CreativeCoasterMod.MOD_ID)
+          public class VoidSeaEvents {
+              private record Anchor(SubLevel subLevel, Vector3d local) {}
+
+              private static final Map<UUID, Anchor> ANCHORS = new HashMap<>();
+              private static final Map<UUID, Long> LAST_RESCUE = new HashMap<>();
+
+              static boolean isVoidSea(ServerLevel level) {
+                  if (!(level.getChunkSource().getGenerator() instanceof FlatLevelSource flat)) return false;
+                  return flat.settings().getLayersInfo().stream()
+                      .anyMatch(l -> l.getBlockState().is(ModFluids.BLOCK.get()));
+              }
+
+              @SubscribeEvent
+              public static void onServerStarted(ServerStartedEvent event) {
+                  ServerLevel level = event.getServer().overworld();
+                  if (!isVoidSea(level)) return;
+                  BlockPos spawn = level.getSharedSpawnPos();
+                  level.getChunk(spawn);
+                  BlockPos floor = spawn.below();
+                  if (level.getBlockState(floor).is(Blocks.SMOOTH_STONE)) return;
+                  for (int dx = -2; dx <= 2; dx++) {
+                      for (int dz = -2; dz <= 2; dz++) {
+                          level.setBlockAndUpdate(floor.offset(dx, 0, dz), Blocks.SMOOTH_STONE.defaultBlockState());
+                      }
+                  }
+              }
+
+              @SubscribeEvent
+              public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
+                  ANCHORS.remove(event.getEntity().getUUID());
+                  LAST_RESCUE.remove(event.getEntity().getUUID());
+              }
+
+              @SubscribeEvent
+              public static void onPlayerTick(PlayerTickEvent.Post event) {
+                  if (!(event.getEntity() instanceof ServerPlayer player)) return;
+                  ServerLevel level = player.serverLevel();
+                  if (!isVoidSea(level)) return;
+
+                  // remember the last Sable physics entity touched with the feet
+                  if (player.onGround()) {
+                      SubLevel sub = Sable.HELPER.getTrackingSubLevel(player);
+                      if (sub != null) {
+                          Vector3d offset = new Vector3d(player.getX(), player.getY(), player.getZ())
+                              .sub(sub.logicalPose().position());
+                          sub.logicalPose().orientation().transformInverse(offset);
+                          ANCHORS.put(player.getUUID(), new Anchor(sub, offset));
+                      }
+                  }
+
+                  // sank into the sea -> put them back on their last ship
+                  if (player.isEyeInFluidType(ModFluids.VOID_SEA_TYPE.get())) {
+                      rescue(player, level);
+                  }
+              }
+
+              private static void rescue(ServerPlayer player, ServerLevel level) {
+                  long now = level.getGameTime();
+                  Long last = LAST_RESCUE.get(player.getUUID());
+                  boolean tooSoon = last != null && now - last < 100;
+                  LAST_RESCUE.put(player.getUUID(), now);
+
+                  Vec3 target = null;
+                  Anchor anchor = ANCHORS.get(player.getUUID());
+                  if (anchor != null && !tooSoon) {
+                      try {
+                          Vector3d w = new Vector3d(anchor.local());
+                          anchor.subLevel().logicalPose().orientation().transform(w);
+                          w.add(anchor.subLevel().logicalPose().position());
+                          target = new Vec3(w.x, w.y + 0.3, w.z);
+                      } catch (Exception ignored) {
+                          target = null;
+                      }
+                  }
+                  if (target == null) {
+                      BlockPos spawn = level.getSharedSpawnPos();
+                      target = new Vec3(spawn.getX() + 0.5, spawn.getY() + 0.1, spawn.getZ() + 0.5);
+                  }
+
+                  player.teleportTo(target.x, target.y, target.z);
+                  player.setDeltaMovement(Vec3.ZERO);
+                  player.fallDistance = 0;
+                  player.hurtMarked = true;
+              }
+          }
+          EOF
+
+      - name: Generate custom icon and Void Sea texture
         run: |
           pip install pillow
           python3 - <<'PY'
           from PIL import Image, ImageDraw
-          import math
+          import random
           s = 256
           img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
           d = ImageDraw.Draw(img)
           d.rounded_rectangle((8, 8, s - 8, s - 8), radius=44, fill=(88, 40, 160, 255))
           d.rounded_rectangle((8, 8, s - 8, s - 8), radius=44, outline=(255, 215, 90, 255), width=8)
-          # coaster loop
           d.ellipse((64, 40, 192, 168), outline=(255, 255, 255, 255), width=14)
-          # track going in and out of the loop
           d.line((24, 200, 100, 200, 128, 168), fill=(255, 255, 255, 255), width=14)
           d.line((128, 168, 156, 200, 232, 200), fill=(255, 255, 255, 255), width=14)
-          # ties
           for x in range(32, 232, 24):
               d.line((x, 210, x, 226), fill=(255, 215, 90, 255), width=6)
           img.save("src/main/resources/icon.png")
+
+          # animated end-portal-style starfield for the Void Sea (16 frames)
+          random.seed(7)
+          frames = 16
+          tex = Image.new("RGBA", (16, 16 * frames))
+          stars = [(random.randrange(16), random.randrange(16), random.random()) for _ in range(26)]
+          for f in range(frames):
+              for y in range(16):
+                  for x in range(16):
+                      tex.putpixel((x, y + 16 * f), (8, 14 + ((x * 3 + y * 5 + f) % 5), 32 + ((x + y * 2 + f * 2) % 7) * 3, 255))
+              for sx, sy, ph in stars:
+                  t = (f / frames + ph) % 1.0
+                  b = int(120 + 135 * abs(2 * t - 1))
+                  tex.putpixel(((sx + f // 4) % 16, sy + 16 * f), (b // 3, b, b, 255))
+          base = "src/main/resources/assets/creative_coaster/textures/block/void_sea_still.png"
+          tex.save(base)
+          open(base + ".mcmeta", "w").write('{"animation":{"frametime":4,"interpolate":true}}')
           PY
 
-      - name: Build
+      - name: Build (compile + jar)
         id: build
-        run: gradle build --stacktrace --no-daemon 2>&1 | tee build.log
         shell: bash
+        run: |
+          set -o pipefail
+          gradle clean build --console=plain --stacktrace --no-daemon 2>&1 | tee build.log
 
       - name: Collect jar
         if: success()
+        shell: bash
         run: |
           mkdir -p out
           cp build/libs/*.jar out/
           rm -f out/*-sources.jar
-          unzip -l out/*.jar | grep -E "icon.png|neoforge.mods.toml|AnyBlockMotorRecipe"
+          ls -l out
+          test -n "$(ls out/*.jar)" || { echo "NO JAR PRODUCED" | tee -a build.log; exit 1; }
+          unzip -l out/*.jar | grep -E "icon.png|neoforge.mods.toml|void_sea|AnyBlockMotorRecipe|VoidSeaEvents"
 
       - name: Upload jar
         if: success()
