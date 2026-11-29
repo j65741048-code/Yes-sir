@@ -26,14 +26,7 @@ neoForge {
 
 repositories {
     mavenCentral()
-    maven { url = 'https://maven.ryanhcode.dev/releases' }   // Sable
     maven { url = 'https://maven.createmod.net' }            // Create (for the later Extended Bogeys port)
-}
-
-dependencies {
-    // Sable physics API (same coordinates your Simulated project uses)
-    compileOnly("dev.ryanhcode.sable:sable-neoforge-${minecraft_version}:${sable_version}") { transitive = false }
-    compileOnly("dev.ryanhcode.sable-companion:sable-companion-common-${minecraft_version}:${sable_companion_version}") { transitive = false }
 }
 
 tasks.withType(JavaCompile).configureEach {
