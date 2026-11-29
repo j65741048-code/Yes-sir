@@ -26,9 +26,14 @@ neoForge {
 
 repositories {
     mavenCentral()
-    // Needed later, when the Extended Bogeys port starts compiling against Create:
-    maven { url = 'https://maven.createmod.net' }
-    maven { url = 'https://maven.ithundxr.dev/snapshots' }
+    maven { url = 'https://maven.ryanhcode.dev/releases' }   // Sable
+    maven { url = 'https://maven.createmod.net' }            // Create (for the later Extended Bogeys port)
+}
+
+dependencies {
+    // Sable physics API (same coordinates your Simulated project uses)
+    compileOnly("dev.ryanhcode.sable:sable-neoforge-${minecraft_version}:${sable_version}") { transitive = false }
+    compileOnly("dev.ryanhcode.sable-companion:sable-companion-common-${minecraft_version}:${sable_companion_version}") { transitive = false }
 }
 
 tasks.withType(JavaCompile).configureEach {
@@ -39,10 +44,10 @@ tasks.withType(JavaCompile).configureEach {
 // Fill ${...} placeholders in neoforge.mods.toml
 tasks.named('processResources', ProcessResources).configure {
     var props = [
-        mod_id         : mod_id,
-        mod_name       : mod_name,
-        mod_version    : mod_version,
-        neo_version    : neo_version,
+        mod_id           : mod_id,
+        mod_name         : mod_name,
+        mod_version      : mod_version,
+        neo_version      : neo_version,
         minecraft_version: minecraft_version
     ]
     inputs.properties props
