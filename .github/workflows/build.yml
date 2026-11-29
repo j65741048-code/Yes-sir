@@ -43,8 +43,6 @@ jobs:
           org.gradle.daemon=false
           minecraft_version=1.21.1
           neo_version=21.1.219
-          sable_version=2.0.4-37
-          sable_companion_version=1.6.0
           mod_id=creative_coaster
           mod_name=Creative Coaster
           mod_version=1.1.0
@@ -327,11 +325,88 @@ jobs:
           }
           EOF
 
+          cat > $J/SableBridge.java <<'EOF'
+          package com.creativecoaster;
+
+          import java.lang.reflect.Method;
+          import net.minecraft.world.entity.Entity;
+          import org.joml.Quaterniondc;
+          import org.joml.Vector3d;
+          import org.joml.Vector3dc;
+
+          /**
+           * Talks to Sable through reflection so this mod compiles without the Sable jar
+           * (it is not downloadable from a public maven). Everything is looked up by name at runtime.
+           */
+          public final class SableBridge {
+              private static Object helper;
+              private static boolean failed;
+
+              private SableBridge() {}
+
+              private static Object helper() {
+                  if (helper == null && !failed) {
+                      try {
+                          Class<?> sable = Class.forName("dev.ryanhcode.sable.Sable");
+                          helper = sable.getField("HELPER").get(null);
+                      } catch (Throwable t) {
+                          failed = true;
+                          System.err.println("[creative_coaster] Sable API not reachable: " + t);
+                      }
+                  }
+                  return helper;
+              }
+
+              private static Object call(Object target, String name, Object... args) throws Exception {
+                  for (Method m : target.getClass().getMethods()) {
+                      if (m.getName().equals(name) && m.getParameterCount() == args.length) {
+                          m.setAccessible(true);
+                          return m.invoke(target, args);
+                      }
+                  }
+                  throw new NoSuchMethodException(name);
+              }
+
+              /** The Sable physics entity (sub-level) the entity is standing on, or null. */
+              public static Object trackingSubLevel(Entity entity) {
+                  Object h = helper();
+                  if (h == null) return null;
+                  try {
+                      return call(h, "getTrackingSubLevel", entity);
+                  } catch (Throwable t) {
+                      if (!failed) {
+                          failed = true;
+                          System.err.println("[creative_coaster] getTrackingSubLevel failed: " + t);
+                      }
+                      return null;
+                  }
+              }
+
+              /** Entity position expressed relative to the sub-level (rotation removed). */
+              public static Vector3d toLocal(Object subLevel, double x, double y, double z) throws Exception {
+                  Object pose = call(subLevel, "logicalPose");
+                  Vector3dc pos = (Vector3dc) call(pose, "position");
+                  Quaterniondc rot = (Quaterniondc) call(pose, "orientation");
+                  Vector3d v = new Vector3d(x, y, z).sub(pos);
+                  rot.transformInverse(v);
+                  return v;
+              }
+
+              /** World position of a sub-level-local offset (follows the ship's current pose). */
+              public static Vector3d toWorld(Object subLevel, Vector3d local) throws Exception {
+                  Object pose = call(subLevel, "logicalPose");
+                  Vector3dc pos = (Vector3dc) call(pose, "position");
+                  Quaterniondc rot = (Quaterniondc) call(pose, "orientation");
+                  Vector3d v = new Vector3d(local);
+                  rot.transform(v);
+                  return v.add(pos);
+              }
+          }
+          EOF
+
           cat > $J/VoidSeaEvents.java <<'EOF'
           package com.creativecoaster;
 
-          import dev.ryanhcode.sable.Sable;
-          import dev.ryanhcode.sable.sublevel.SubLevel;
           import java.util.HashMap;
           import java.util.Map;
           import java.util.UUID;
@@ -351,12 +426,12 @@ jobs:
           /**
            * Void Sea rules:
            *  - remembers the last Sable physics entity each player stood on
-           *  - when a player sinks into the Void Sea they are moved back onto it instead of drowning/dying
+           *  - when a player sinks into the Void Sea they are moved back onto it instead of dying
            *  - builds a small spawn platform at world spawn so players do not start in the sea
            */
           @EventBusSubscriber(modid = CreativeCoasterMod.MOD_ID)
           public class VoidSeaEvents {
-              private record Anchor(SubLevel subLevel, Vector3d local) {}
+              private record Anchor(Object subLevel, Vector3d local) {}
 
               private static final Map<UUID, Anchor> ANCHORS = new HashMap<>();
               private static final Map<UUID, Long> LAST_RESCUE = new HashMap<>();
@@ -396,12 +471,14 @@ jobs:
 
                   // remember the last Sable physics entity touched with the feet
                   if (player.onGround()) {
-                      SubLevel sub = Sable.HELPER.getTrackingSubLevel(player);
+                      Object sub = SableBridge.trackingSubLevel(player);
                       if (sub != null) {
-                          Vector3d offset = new Vector3d(player.getX(), player.getY(), player.getZ())
-                              .sub(sub.logicalPose().position());
-                          sub.logicalPose().orientation().transformInverse(offset);
-                          ANCHORS.put(player.getUUID(), new Anchor(sub, offset));
+                          try {
+                              ANCHORS.put(player.getUUID(),
+                                  new Anchor(sub, SableBridge.toLocal(sub, player.getX(), player.getY(), player.getZ())));
+                          } catch (Exception ignored) {
+                              // keep the previous anchor
+                          }
                       }
                   }
 
@@ -421,9 +498,7 @@ jobs:
                   Anchor anchor = ANCHORS.get(player.getUUID());
                   if (anchor != null && !tooSoon) {
                       try {
-                          Vector3d w = new Vector3d(anchor.local());
-                          anchor.subLevel().logicalPose().orientation().transform(w);
-                          w.add(anchor.subLevel().logicalPose().position());
+                          Vector3d w = SableBridge.toWorld(anchor.subLevel(), anchor.local());
                           target = new Vec3(w.x, w.y + 0.3, w.z);
                       } catch (Exception ignored) {
                           target = null;
